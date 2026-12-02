@@ -1,4 +1,4 @@
-import { Coordinates, ThemeMode } from "./types";
+import { Coordinates, GpsLocationStatus, ThemeMode } from "./types";
 
 interface TelegramHapticFeedback {
   impactOccurred: (
@@ -55,6 +55,23 @@ export const ALMATY_DEFAULT_COORDS: Coordinates = {
   lat: 43.238949,
   lng: 76.889709,
 };
+
+// Границы города Алматы (строго внутри города, без пригородов)
+export const ALMATY_CITY_BOUNDS = {
+  south: 43.13,
+  north: 43.38,
+  west: 76.76,
+  east: 77.08,
+} as const;
+
+export function isInsideAlmaty(coords: Coordinates): boolean {
+  return (
+    coords.lat >= ALMATY_CITY_BOUNDS.south &&
+    coords.lat <= ALMATY_CITY_BOUNDS.north &&
+    coords.lng >= ALMATY_CITY_BOUNDS.west &&
+    coords.lng <= ALMATY_CITY_BOUNDS.east
+  );
+}
 
 export function getTelegramWebApp(): TelegramWebApp | null {
   if (typeof window === "undefined") return null;
@@ -165,32 +182,64 @@ export async function storageSet<T>(key: string, value: T): Promise<void> {
 }
 
 /**
- * Надёжное получение GPS: учитывает известный баг «залипания» LocationManager в TMA на Android,
- * используя стандартный navigator.geolocation с highAccuracy как приоритетный/страхующий канал.
+ * Надёжное получение GPS строго внутри Алматы:
+ * проверяет границы города и возвращает честный статус (gps_ok / outside_almaty / denied / unavailable).
  */
-export async function getUserLocation(): Promise<{
+export async function getUserLocation(fresh = false): Promise<{
   coords: Coordinates;
   isFallback: boolean;
+  status: Exclude<GpsLocationStatus, "manual">;
 }> {
-  if (typeof window === "undefined") {
-    return { coords: ALMATY_DEFAULT_COORDS, isFallback: true };
+  if (typeof window === "undefined" || !navigator.geolocation) {
+    return {
+      coords: ALMATY_DEFAULT_COORDS,
+      isFallback: true,
+      status: "unavailable",
+    };
   }
 
-  const fromBrowser = () =>
-    new Promise<Coordinates | null>((resolve) => {
-      if (!navigator.geolocation) return resolve(null);
-      navigator.geolocation.getCurrentPosition(
-        (pos) =>
-          resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-        () => resolve(null),
-        { enableHighAccuracy: true, timeout: 7000, maximumAge: 15000 }
-      );
-    });
+  const result = await new Promise<
+    | { ok: true; coords: Coordinates }
+    | { ok: false; reason: "denied" | "unavailable" }
+  >((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        resolve({
+          ok: true,
+          coords: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+        }),
+      (err) =>
+        resolve({
+          ok: false,
+          reason: err.code === 1 ? "denied" : "unavailable",
+        }),
+      {
+        enableHighAccuracy: true,
+        timeout: 9000,
+        maximumAge: fresh ? 0 : 15000,
+      }
+    );
+  });
 
-  const browserCoords = await fromBrowser();
-  if (browserCoords) {
-    return { coords: browserCoords, isFallback: false };
+  if (!result.ok) {
+    return {
+      coords: ALMATY_DEFAULT_COORDS,
+      isFallback: true,
+      status: result.reason,
+    };
   }
 
-  return { coords: ALMATY_DEFAULT_COORDS, isFallback: true };
+  if (!isInsideAlmaty(result.coords)) {
+    return {
+      coords: ALMATY_DEFAULT_COORDS,
+      isFallback: true,
+      status: "outside_almaty",
+    };
+  }
+
+  return {
+    coords: result.coords,
+    isFallback: false,
+    status: "gps_ok",
+  };
 }

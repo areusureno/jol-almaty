@@ -43,10 +43,10 @@ export async function POST(req: NextRequest) {
           textQuery: `${query}, Алматы`,
           languageCode: "ru",
           maxResultCount: 5,
-          locationBias: {
-            circle: {
-              center: { latitude: 43.238949, longitude: 76.889709 },
-              radius: 25000.0,
+          locationRestriction: {
+            rectangle: {
+              low: { latitude: 43.13, longitude: 76.76 },
+              high: { latitude: 43.38, longitude: 77.08 },
             },
           },
         }),

@@ -9,6 +9,13 @@ export interface Coordinates {
   lng: number;
 }
 
+export type GpsLocationStatus =
+  | "gps_ok"
+  | "outside_almaty"
+  | "denied"
+  | "unavailable"
+  | "manual";
+
 export interface PlaceItem {
   id: string;
   name: string;

@@ -52,6 +52,66 @@ export const DEFAULT_SAVED_PLACES: SavedPlace[] = [
   },
 ];
 
+// Популярные узловые точки старта строго внутри Алматы
+export const ALMATY_START_HUBS: PlaceItem[] = [
+  {
+    id: "hub_abay_rozybakieva",
+    name: "Абая / Розыбакиева",
+    address: "Бостандыкский район",
+    lat: 43.238949,
+    lng: 76.889709,
+  },
+  {
+    id: "hub_abay_dostyk",
+    name: "Абая / Достык",
+    address: "Дворец Республики",
+    lat: 43.24228,
+    lng: 76.95715,
+  },
+  {
+    id: "hub_arbat",
+    name: "Арбат / Жибек Жолы",
+    address: "Алмалинский район",
+    lat: 43.261529,
+    lng: 76.941208,
+  },
+  {
+    id: "hub_abay_baitursynova",
+    name: "Абая / Байтурсынова",
+    address: "ст. м. Байконыр",
+    lat: 43.24002,
+    lng: 76.92779,
+  },
+  {
+    id: "hub_sairan",
+    name: "Автовокзал Сайран",
+    address: "ул. Толе би / пр. Отеген батыра",
+    lat: 43.24392,
+    lng: 76.85995,
+  },
+  {
+    id: "hub_orbita",
+    name: "мкр. Орбита-1",
+    address: "ул. Мустафина / пр. аль-Фараби",
+    lat: 43.19815,
+    lng: 76.88284,
+  },
+  {
+    id: "hub_sayakhat",
+    name: "Саяхат",
+    address: "пр. Райымбека / пр. Суюнбая",
+    lat: 43.27411,
+    lng: 76.95224,
+  },
+  {
+    id: "hub_almaty2",
+    name: "Вокзал Алматы-2",
+    address: "пр. Абылай хана, 1",
+    lat: 43.273585,
+    lng: 76.939652,
+  },
+];
+
 interface MockPlaceRecord extends PlaceItem {
   keywords: string[];
 }

@@ -6,6 +6,7 @@ import { AddPlaceSheet } from "@/components/AddPlaceSheet";
 import { AiAdviceBanner } from "@/components/AiAdviceBanner";
 import { HeaderBar } from "@/components/HeaderBar";
 import { ModeSwitcher } from "@/components/ModeSwitcher";
+import { OriginPickerSheet } from "@/components/OriginPickerSheet";
 import { RouteCard, RouteCardSkeleton } from "@/components/RouteCard";
 import { RouteDetailSheet } from "@/components/RouteDetailSheet";
 import { SavedPlacesStrip } from "@/components/SavedPlacesStrip";
@@ -39,6 +40,7 @@ import {
   CrowdStatus,
   CrowdVoteStore,
   GeocodeApiResponse,
+  GpsLocationStatus,
   JolMode,
   PlaceItem,
   RouteCandidate,
@@ -60,6 +62,7 @@ const STORAGE_KEYS = {
   savedPlaces: "saved_places_v1",
   crowdVotes: "crowd_votes_v1",
   lastMode: "mode_v1",
+  manualOrigin: "manual_origin_v1",
 } as const;
 
 export default function JolAlmatyPage() {
@@ -67,7 +70,9 @@ export default function JolAlmatyPage() {
   const [origin, setOrigin] = useState<Coordinates>(ALMATY_DEFAULT_COORDS);
   const [originLabel, setOriginLabel] = useState("Абая / Розыбакиева");
   const [isLocating, setIsLocating] = useState(true);
-  const [isFallbackGps, setIsFallbackGps] = useState(false);
+  const [locationStatus, setLocationStatus] =
+    useState<GpsLocationStatus>("unavailable");
+  const [isOriginSheetOpen, setIsOriginSheetOpen] = useState(false);
 
   const [savedPlaces, setSavedPlaces] =
     useState<SavedPlace[]>(DEFAULT_SAVED_PLACES);
@@ -152,30 +157,54 @@ export default function JolAlmatyPage() {
     syncTelegramTheme(theme);
   }, [theme]);
 
-  // Загрузка геолокации и обратный геокодинг
+  // Загрузка геолокации и обратный геокодинг (строго внутри Алматы)
   const refreshLocation = useCallback(
-    async (silent = false) => {
+    async (silent = false, fallbackSavedOrigin: PlaceItem | null = null) => {
       setIsLocating(true);
       try {
-        const loc = await getUserLocation();
-        setOrigin(loc.coords);
-        setIsFallbackGps(loc.isFallback);
+        const loc = await getUserLocation(!silent);
+        setLocationStatus(loc.status);
 
-        const res = await fetch("/api/geocode", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(loc.coords),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as GeocodeApiResponse;
-          if (data.label) setOriginLabel(data.label);
-          if (typeof data.isDemo === "boolean") setIsDemo(data.isDemo);
+        if (loc.status === "gps_ok") {
+          setOrigin(loc.coords);
+          const res = await fetch("/api/geocode", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(loc.coords),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as GeocodeApiResponse;
+            if (data.label) setOriginLabel(data.label);
+            if (typeof data.isDemo === "boolean") setIsDemo(data.isDemo);
+          }
+          if (!silent) {
+            showToast("Локация в Алматы обновлена по GPS");
+          }
+          return;
         }
-        if (!silent) {
+
+        // Если GPS не внутри Алматы или отключён — сохраняем ручную точку старта (если была) или центр Алматы
+        if (fallbackSavedOrigin) {
+          setOrigin({
+            lat: fallbackSavedOrigin.lat,
+            lng: fallbackSavedOrigin.lng,
+          });
+          setOriginLabel(fallbackSavedOrigin.name);
+          setLocationStatus(
+            loc.status === "outside_almaty" ? "outside_almaty" : "manual"
+          );
+        } else {
+          setOrigin(ALMATY_DEFAULT_COORDS);
+          setOriginLabel("Абая / Розыбакиева");
+        }
+
+        if (loc.status === "outside_almaty") {
+          showToast("Ты за городом — выбери точку старта внутри Алматы");
+        } else if (!silent) {
           showToast(
-            loc.isFallback
-              ? "GPS недоступен — используем центр Алматы"
-              : "Геолокация обновлена"
+            loc.status === "denied"
+              ? "Нет доступа к GPS — выбери старт вручную сверху"
+              : "GPS не определился — выбери старт в Алматы"
           );
         }
       } catch {
@@ -196,7 +225,7 @@ export default function JolAlmatyPage() {
       const defaultTheme: ThemeMode =
         isInsideTelegram && tg?.colorScheme === "light" ? "light" : "dark";
 
-      const [storedTheme, storedPlaces, storedVotes, storedMode] =
+      const [storedTheme, storedPlaces, storedVotes, storedMode, storedOrigin] =
         await Promise.all([
           storageGet<ThemeMode>(STORAGE_KEYS.theme, defaultTheme),
           storageGet<SavedPlace[]>(
@@ -205,6 +234,7 @@ export default function JolAlmatyPage() {
           ),
           storageGet<CrowdVoteStore>(STORAGE_KEYS.crowdVotes, {}),
           storageGet<JolMode>(STORAGE_KEYS.lastMode, "no_traffic"),
+          storageGet<PlaceItem | null>(STORAGE_KEYS.manualOrigin, null),
         ]);
 
       if (!active) return;
@@ -226,7 +256,7 @@ export default function JolAlmatyPage() {
         setMode(storedMode);
       }
       setIsHydrated(true);
-      await refreshLocation(true);
+      await refreshLocation(true, storedOrigin);
     }
 
     bootstrap();
@@ -483,12 +513,25 @@ export default function JolAlmatyPage() {
     });
   }, []);
 
+  const handleSelectManualOrigin = useCallback(
+    (place: PlaceItem) => {
+      setOrigin({ lat: place.lat, lng: place.lng });
+      setOriginLabel(place.name);
+      setLocationStatus("manual");
+      void storageSet(STORAGE_KEYS.manualOrigin, place);
+      showToast(`Старт: ${place.name}`);
+    },
+    [showToast]
+  );
+
   // Поддержка Telegram BackButton и Escape для закрытия шторок
   useEffect(() => {
-    const anySheetOpen = isAddSheetOpen || selectedRouteId !== null;
+    const anySheetOpen =
+      isOriginSheetOpen || isAddSheetOpen || selectedRouteId !== null;
     const handleCloseTopSheet = () => {
       if (selectedRouteId !== null) setSelectedRouteId(null);
       else if (isAddSheetOpen) setIsAddSheetOpen(false);
+      else if (isOriginSheetOpen) setIsOriginSheetOpen(false);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -514,7 +557,7 @@ export default function JolAlmatyPage() {
         tg.BackButton.offClick(handleCloseTopSheet);
       }
     };
-  }, [isAddSheetOpen, selectedRouteId]);
+  }, [isOriginSheetOpen, isAddSheetOpen, selectedRouteId]);
 
   const activeSavedId = savedPlaces.some((p) => p.id === destination.id)
     ? destination.id
@@ -522,16 +565,16 @@ export default function JolAlmatyPage() {
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-[460px] flex-col gap-3.5 px-4 pt-3 pb-10">
-      {/* 1. Top Bar: GPS + адрес старта + тема */}
+      {/* 1. Top Bar: GPS / точка старта внутри Алматы + тема */}
       <HeaderBar
         originLabel={originLabel}
         isLocating={isLocating}
-        isFallbackGps={isFallbackGps}
+        locationStatus={locationStatus}
         isDemo={isDemo}
         theme={theme}
-        onRefreshGps={() => {
+        onOpenOriginPicker={() => {
           triggerHaptic("light");
-          void refreshLocation(false);
+          setIsOriginSheetOpen(true);
         }}
         onToggleTheme={handleToggleTheme}
       />
@@ -628,6 +671,18 @@ export default function JolAlmatyPage() {
           ))
         )}
       </section>
+
+      {/* Bottom Sheet #0: Выбор точки старта строго внутри Алматы */}
+      <OriginPickerSheet
+        isOpen={isOriginSheetOpen}
+        currentLabel={originLabel}
+        locationStatus={locationStatus}
+        isLocating={isLocating}
+        savedPlaces={savedPlaces}
+        onClose={() => setIsOriginSheetOpen(false)}
+        onSelectOrigin={handleSelectManualOrigin}
+        onUseGps={() => void refreshLocation(false)}
+      />
 
       {/* Bottom Sheet #1: Добавить / удалить любимую точку */}
       <AddPlaceSheet
